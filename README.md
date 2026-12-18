@@ -16,7 +16,7 @@ Overnight, it reads the notes you wrote during the day, links related notes, reg
 
 **It is made for people who use an editor that works directly on a folder of Markdown files, such as Obsidian or [NOTRIUM](https://github.com/tunapeanuts/notrium).** NightlyBrain is not an editor plugin. It organizes the same folder from the outside, so it works with any editor.
 
-> **Language:** The generated notes, reports, and command output are currently in Japanese. The AI is also asked to write summaries and link reasons in Japanese.
+> **Language:** Your notes can be in English, Japanese, or a mix of both; notes in either language are read and linked to each other. Everything NightlyBrain writes, however, is currently in Japanese only: the link reasons and headings added to your notes, group names, the Dream Report, Discord posts, and command output.
 
 ## What it does
 
@@ -32,7 +32,7 @@ Overnight, it reads the notes you wrote during the day, links related notes, reg
   Each discovery is written as a short paragraph to read in the morning, along the lines of "You were writing about X in 'A' recently, and 'B' has a note about Y." The AI writes the paragraph, but it is shown only after checking that the words it quotes really appear in your notes.
 - **Delivery to Discord:** After the nightly run, the gist of the Dream Report (the opening summary and the discoveries) can be posted to a dedicated Discord channel through a webhook. The local report is still written as usual.
 
-Links are added at the end of a note like this (the heading can be changed with `links.heading`):
+Links are added at the end of a note like this. As noted above, the heading and the reason after each link are currently written in Japanese (the heading can be changed with `links.heading`):
 
 ```markdown
 <!-- nightlybrain:start -->
@@ -42,6 +42,8 @@ Links are added at the end of a note like this (the heading can be changed with 
 - [ライフタイム](Rust/ライフタイム.md) — 参照が有効な範囲をコンパイラが確かめる仕組み
 <!-- nightlybrain:end -->
 ```
+
+In English, this reads: **Related notes** — *Borrowing*: explains how to use a value without moving its ownership. *Lifetimes*: how the compiler checks how long a reference stays valid.
 
 ## How it works
 
