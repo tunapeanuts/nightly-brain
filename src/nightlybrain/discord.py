@@ -5,6 +5,7 @@
 - Webhook の URL は秘密なので、Vault（config.yaml や git）には置かない。この端末の設定フォルダに、
   持ち主だけが読める権限で保存する。URL は Discord の Webhook の形のものだけを受け付ける。
 - メンションで人を呼ばない（allowed_mentions）。URL のプレビューを出さない（flags）。
+- 英語では、発見の文章の『』（題名と分野の名前）を斜体に、「」（メモからの引用）を “” にする。
 """
 
 from __future__ import annotations
@@ -22,8 +23,9 @@ from pathlib import Path
 
 from . import __version__
 from .ai import redact
-from .discovery import item_paths
-from .report import KINDS, intro_sentence, net_links, pending_line, story_text, unique
+from .discovery import item_paths, note_title
+from .lang import is_en, tr
+from .report import KINDS, intro_sentence, kind_label, net_links, pending_line, story_en, story_text, unique
 
 WEBHOOK = re.compile(r"^https://(?:(?:canary|ptb)\.)?discord(?:app)?\.com/api(?:/v\d+)?/webhooks/\d+/[\w-]+$")
 MESSAGE_MAX_CHARS = 1900  # Discord の上限は 2000 字。余裕を持たせる
@@ -50,7 +52,12 @@ def secret_path() -> Path:
 def save_webhook(url: str) -> Path:
     url = url.strip()
     if not WEBHOOK.match(url):
-        raise DiscordError("Discord の Webhook の URL（https://discord.com/api/webhooks/...）ではありません")
+        raise DiscordError(
+            tr(
+                "Discord の Webhook の URL（https://discord.com/api/webhooks/...）ではありません",
+                "This is not a Discord webhook URL (https://discord.com/api/webhooks/...)",
+            )
+        )
     path = secret_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.parent.chmod(0o700)
@@ -67,10 +74,20 @@ def load_webhook() -> str | None:
     if not path.is_file():
         return None
     if stat.S_IMODE(path.stat().st_mode) & 0o077:
-        raise DiscordError(f"{path} を持ち主以外も読めます。`chmod 600 {path}` を実行してください")
+        raise DiscordError(
+            tr(
+                f"{path} を持ち主以外も読めます。`chmod 600 {path}` を実行してください",
+                f"{path} can be read by users other than its owner. Run `chmod 600 {path}`",
+            )
+        )
     url = path.read_text(encoding="utf-8").strip()
     if not WEBHOOK.match(url):
-        raise DiscordError(f"{path} の中身が Discord の Webhook の URL ではありません")
+        raise DiscordError(
+            tr(
+                f"{path} の中身が Discord の Webhook の URL ではありません",
+                f"{path} does not contain a Discord webhook URL",
+            )
+        )
     return url
 
 
@@ -92,6 +109,15 @@ def discord_text(value: str) -> str:
     return _MARKUP.sub(lambda m: "\\" + m.group(0), " ".join(str(value).split()))
 
 
+def _story(item: dict) -> str:
+    """発見 1 件の文章を、Discord の書式として読まれないように打ち消して返す。"""
+    if is_en():
+        return story_en(
+            item, lambda p: f"*{discord_text(note_title(p))}*", lambda s: f"*{s}*", lambda s: f"“{s}”", discord_text
+        )
+    return discord_text(story_text(item))
+
+
 def digest(day: date, runs: Sequence[dict], stories: Mapping[str, str], allowed: set[str]) -> list[str]:
     """Discord に送る段落。allowed は今の対象のメモのパスで、ほかのメモが出てくる発見は送らない。"""
     added = unique([p for r in runs for p in r.get("changes", {}).get("added", [])])
@@ -107,13 +133,18 @@ def digest(day: date, runs: Sequence[dict], stories: Mapping[str, str], allowed:
     blocks = [f"**Dream Report {day.isoformat()}**\n{intro}"]
     if pending := pending_line(runs[-1]):
         blocks.append(pending)
-    for kind, (label, _about) in KINDS.items():
+    for kind in KINDS:
         mine = [x for x in found if x["kind"] == kind]
         for i, item in enumerate(mine):
-            head = f"**{label}**\n" if i == 0 else ""
-            blocks.append(head + discord_text(story_text(item)))
+            head = f"**{kind_label(kind)}**\n" if i == 0 else ""
+            blocks.append(head + _story(item))
     if found:
-        blocks.append("-# 文章は AI が書いています。「」の中は、メモからそのまま引いた言葉です。")
+        blocks.append(
+            tr(
+                "-# 文章は AI が書いています。「」の中は、メモからそのまま引いた言葉です。",
+                "-# These paragraphs are written by AI. Words in “quotes” are copied word for word from your notes.",
+            )
+        )
     return blocks
 
 
@@ -125,7 +156,10 @@ def pack(blocks: Sequence[str], day: date) -> list[str]:
         block = block[:MESSAGE_MAX_CHARS]
         if current and len(current) + 2 + len(block) > MESSAGE_MAX_CHARS:
             if len(messages) == MAX_MESSAGES - 1:
-                rest = f"続きは、ローカルのレポート（NB-{day.isoformat()}.md）にあります。"
+                rest = tr(
+                    f"続きは、ローカルのレポート（NB-{day.isoformat()}.md）にあります。",
+                    f"The rest is in the local report (NB-{day.isoformat()}.md).",
+                )
                 messages.append(f"{current}\n\n{rest}")  # MESSAGE_MAX_CHARS に余裕があるので 2000 字に収まる
                 return messages
             messages.append(current)
@@ -160,10 +194,18 @@ def http_post(url: str, payload: dict) -> None:
                     wait = 1.0
                 time.sleep(min(wait, 30))
                 continue
-            raise DiscordError(f"Discord が {exc.code} を返しました: {redact(exc.reason or '')}") from exc
+            reason = redact(exc.reason or "")
+            raise DiscordError(
+                tr(f"Discord が {exc.code} を返しました: {reason}", f"Discord returned {exc.code}: {reason}")
+            ) from exc
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            raise DiscordError(f"Discord に送れませんでした: {redact(str(exc))}") from exc
-    raise DiscordError("Discord が混み合っていて送れませんでした")
+            detail = redact(str(exc))
+            raise DiscordError(
+                tr(f"Discord に送れませんでした: {detail}", f"Could not send to Discord: {detail}")
+            ) from exc
+    raise DiscordError(
+        tr("Discord が混み合っていて送れませんでした", "Could not send because Discord is busy (rate limited)")
+    )
 
 
 def send(messages: Sequence[str], url: str | None = None, post: Post | None = None) -> int:
@@ -171,7 +213,12 @@ def send(messages: Sequence[str], url: str | None = None, post: Post | None = No
     post = post or http_post
     url = url or load_webhook()
     if url is None:
-        raise DiscordError("Webhook の URL がありません。`nightlybrain discord set` で設定してください")
+        raise DiscordError(
+            tr(
+                "Webhook の URL がありません。`nightlybrain discord set` で設定してください",
+                "No webhook URL is set. Set one with `nightlybrain discord set`",
+            )
+        )
     for i, content in enumerate(messages):
         if i:
             time.sleep(0.5)

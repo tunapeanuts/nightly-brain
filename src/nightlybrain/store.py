@@ -18,6 +18,7 @@ from pathlib import Path
 
 from .ai import Card, Related
 from .config import OUTPUT_DIR, STATE_DIR, current_host
+from .lang import tr
 
 NOTES_FILE = "notes.jsonl"
 GROUPS_FILE = "groups.json"
@@ -222,7 +223,8 @@ def commit_state(vault: Path, message: str) -> str | None:
             ["git", "-C", str(vault), *args], capture_output=True, text=True, timeout=120, check=False, env=env
         )
         if check and result.returncode != 0:
-            raise GitError(f"git {args[0]} に失敗しました: {result.stderr.strip()}")
+            detail = result.stderr.strip()
+            raise GitError(tr(f"git {args[0]} に失敗しました: {detail}", f"git {args[0]} failed: {detail}"))
         return result
 
     top = git("rev-parse", "--show-toplevel", check=False)
@@ -269,12 +271,12 @@ def lock(vault: Path) -> Iterator[None]:
             if len(owner) == 2 and owner[1] == host and owner[0].isdigit() and not _alive(int(owner[0])):
                 path.unlink(missing_ok=True)
                 continue
-            raise LockError(f"別の処理が実行中です（{path}）") from None
+            raise LockError(tr(f"別の処理が実行中です（{path}）", f"Another run is in progress ({path})")) from None
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(f"{os.getpid()} {host}")
         break
     else:
-        raise LockError(f"ロックを取得できませんでした（{path}）")
+        raise LockError(tr(f"ロックを取得できませんでした（{path}）", f"Could not acquire the lock ({path})"))
     try:
         yield
     finally:

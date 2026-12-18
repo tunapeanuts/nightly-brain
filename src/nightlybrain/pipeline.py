@@ -68,6 +68,7 @@ from .discovery import (
     story_targets,
     write_stories,
 )
+from .lang import count, set_language, tr, versioned
 from .report import write_discovery_notes, write_group_notes, write_report
 from .store import (
     GitError,
@@ -170,6 +171,7 @@ def reconcile(records: dict[str, NoteRecord], eligible: dict[str, Note]) -> tupl
 
 
 def plan_index(vault: Path, config: Config) -> IndexPlan:
+    set_language(config.language)
     notes = scan(vault, config)
     eligible = {n.path: n for n in notes if n.eligible}
     records = load_records(vault)
@@ -186,13 +188,13 @@ def plan_index(vault: Path, config: Config) -> IndexPlan:
         for p, n in sorted(eligible.items())
         if p not in records
         or records[p].body_hash != n.body_hash
-        or records[p].card.prompt != CARDS_PROMPT_VERSION
+        or records[p].card.prompt != versioned(CARDS_PROMPT_VERSION)
         or records[p].card.model != model
     ]
     carding = {n.path for n in to_card}
     to_link = sorted(carding | {p for p, r in records.items() if r.links_prompt != links_version(r.card.kind)})
     groups = (load_groups(vault) or {"groups": []})["groups"]
-    to_name = [g["id"] for g in groups if g.get("named") != NAMES_PROMPT_VERSION]
+    to_name = [g["id"] for g in groups if g.get("named") != versioned(NAMES_PROMPT_VERSION)]
     return IndexPlan(notes, eligible, records, renamed, removed, to_card, to_link, to_name, rejected, dropped)
 
 
@@ -257,7 +259,12 @@ def _discover(
             data["next_id"] += 1
             data["items"].append(found[-1])
         dirty = True
-        log(f"発見（{record.task}）: {len(keys)} 件を確かめ、{len(items)} 件を採用")
+        log(
+            tr(
+                f"発見（{record.task}）: {len(keys)} 件を確かめ、{len(items)} 件を採用",
+                f"Discoveries ({record.task}): checked {count(len(keys), 'candidate')}, kept {len(items)}",
+            )
+        )
         return True
 
     if budget_left() and (cands := rediscovery_candidates(records, notes, started.date(), checked)):
@@ -283,13 +290,18 @@ def _discover(
         calls.append(record)
         if not record.error:
             for item in targets:  # 確かめられなかった文章も、書き直させない（レポートはプログラムの文章で出す）
-                item["story_prompt"] = STORY_PROMPT_VERSION
+                item["story_prompt"] = versioned(STORY_PROMPT_VERSION)
                 if item["id"] in stories:
                     item["story"] = stories[item["id"]]
                 else:
                     item.pop("story", None)
             dirty = True
-            log(f"発見の文章: {len(targets)} 件のうち {len(stories)} 件を採用")
+            log(
+                tr(
+                    f"発見の文章: {len(targets)} 件のうち {len(stories)} 件を採用",
+                    f"Discovery paragraphs: kept {len(stories)} of {len(targets)}",
+                )
+            )
     if dirty:
         save_discoveries(vault, data)
     return found, unverified
@@ -342,6 +354,11 @@ def _apply_names(events: list[dict], groups: list[Group]) -> None:
                 x["name"] = current[x["group"]].name
 
 
+def _failure(error: str | None) -> str:
+    """ログの行の末尾に付ける、呼び出しの失敗。"""
+    return tr(f"（失敗: {error}）", f" (failed: {error})") if error else ""
+
+
 def run_cycle(
     vault: Path,
     config: Config,
@@ -352,6 +369,7 @@ def run_cycle(
     commit: bool = True,
     log: Callable[[str], None] = lambda _msg: None,
 ) -> CycleResult:
+    set_language(config.language)
     run = run or make_runner(config.llm.provider, config.llm.command, config.llm.model)
     started = datetime.now()
     today = started.date().isoformat()
@@ -413,8 +431,11 @@ def run_cycle(
                 cards_made += 1
             save_records(vault, records)
             log(
-                f"カード {i}/{len(batches)}: {len(cards)}/{len(batch)} 件"
-                + (f"（失敗: {record.error}）" if record.error else "")
+                tr(
+                    f"カード {i}/{len(batches)}: {len(cards)}/{len(batch)} 件",
+                    f"Cards {i}/{len(batches)}: {len(cards)}/{count(len(batch), 'note')}",
+                )
+                + _failure(record.error)
             )
 
         # 関連付け
@@ -439,8 +460,11 @@ def run_cycle(
                 links_made += 1
             save_records(vault, records)
             log(
-                f"関連付け {i}/{len(chunks)}: {len(links)}/{len(chunk)} 件"
-                + (f"（失敗: {record.error}）" if record.error else "")
+                tr(
+                    f"関連付け {i}/{len(chunks)}: {len(links)}/{len(chunk)} 件",
+                    f"Linking {i}/{len(chunks)}: {len(links)}/{count(len(chunk), 'note')}",
+                )
+                + _failure(record.error)
             )
 
         # グループ分けと、前回との対応付け
@@ -465,24 +489,27 @@ def run_cycle(
 
         # グループの命名
         named = 0
-        waiting = [g for g in groups if g.named != NAMES_PROMPT_VERSION]
+        waiting = [g for g in groups if g.named != versioned(NAMES_PROMPT_VERSION)]
         briefs = [_brief(g, records, plan.eligible) for g in waiting]
         chunks = [briefs[i : i + NAME_GROUPS_PER_CALL] for i in range(0, len(briefs), NAME_GROUPS_PER_CALL)]
         by_id = {g.id: g for g in groups}
         for i, chunk in enumerate(chunks, 1):
             if not can_call():
                 break
-            existing = sorted(g.name for g in groups if g.named == NAMES_PROMPT_VERSION)
+            existing = sorted(g.name for g in groups if g.named == versioned(NAMES_PROMPT_VERSION))
             names, record = name_groups(chunk, existing, run)
             calls.append(record)
             for gid, (name, summary) in names.items():
-                by_id[gid].name, by_id[gid].summary, by_id[gid].named = name, summary, NAMES_PROMPT_VERSION
+                by_id[gid].name, by_id[gid].summary, by_id[gid].named = name, summary, versioned(NAMES_PROMPT_VERSION)
                 named += 1
             log(
-                f"命名 {i}/{len(chunks)}: {len(names)}/{len(chunk)} 個"
-                + (f"（失敗: {record.error}）" if record.error else "")
+                tr(
+                    f"命名 {i}/{len(chunks)}: {len(names)}/{len(chunk)} 個",
+                    f"Naming {i}/{len(chunks)}: {len(names)}/{count(len(chunk), 'group')}",
+                )
+                + _failure(record.error)
             )
-        unnamed = sum(1 for g in groups if g.named != NAMES_PROMPT_VERSION)
+        unnamed = sum(1 for g in groups if g.named != versioned(NAMES_PROMPT_VERSION))
         _apply_names(events, groups)
 
         # 発見。整理のあとの、予算が残っているときだけの追加の処理（残っていなくても保留にはしない）
@@ -511,7 +538,12 @@ def run_cycle(
             link_skips += late
             writes = [{"path": w.path, "action": w.action, "before": w.before, "after": w.after} for w in done]
             if planned or link_skips:
-                log(f"リンクの書き込み: {len(done)} 件、スキップ {len(link_skips)} 件")
+                log(
+                    tr(
+                        f"リンクの書き込み: {len(done)} 件、スキップ {len(link_skips)} 件",
+                        f"Writing links: {count(len(done), 'note')} written, {len(link_skips)} skipped",
+                    )
+                )
         save_groups(vault, {
             "generated": started.isoformat(timespec="seconds"),
             "params": params,

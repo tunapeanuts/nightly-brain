@@ -9,9 +9,19 @@ import pytest
 
 from nightlybrain.ai import AIResult
 from nightlybrain.config import render_default_config
+from nightlybrain.lang import set_language
 from nightlybrain.store import init_state
 
 HOST = "test-host"
+
+
+@pytest.fixture(autouse=True)
+def japanese():
+    """言語はモジュールの変数なので、テストごとに既定（日本語）に戻す。"""
+    set_language("ja")
+    yield
+    set_language("ja")
+
 
 NOTES = {
     "Rust/所有権.md": "# 所有権\nRust の値には所有者が 1 つだけある。#rust #ownership\n",

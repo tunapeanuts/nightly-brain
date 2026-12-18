@@ -16,7 +16,7 @@
 
 **Obsidian や [NOTRIUM](https://github.com/tunapeanuts/notrium) のように、Markdown ファイルのフォルダをそのまま扱うエディタを使っている人に向けたツールです。** NightlyBrain はエディタのプラグインではなく、同じフォルダを外から整理します。そのため、エディタを選びません。
 
-メモは日本語でも英語でも、混ざっていてもかまいません。言語の違うメモどうしもつなぎます。NightlyBrain が書くもの（関連メモの欄、グループの名前、Dream Report、Discord への投稿、コマンドの出力）は、今は日本語だけです。
+メモは日本語でも英語でも、混ざっていてもかまいません。言語の違うメモどうしもつなぎます。NightlyBrain が書くもの（関連メモの欄、グループの名前、Dream Report、Discord への投稿、コマンドの出力）は、既定では日本語です。`nightlybrain init ~/notes --language en` で設定を作るか、`config.yaml` の `language` を `"en"` にすると、英語で書きます。
 
 ## できること
 
@@ -92,6 +92,7 @@ uv tool install .
 
 ```sh
 # 1. 設定を作る（~/notes/.nightlybrain/config.yaml）。メモには触れない
+#    英語で書かせるなら --language en を付ける（既定は日本語）
 nightlybrain init ~/notes
 
 # 2. 以降は --vault を省けるようにしておく
@@ -115,7 +116,7 @@ nightlybrain sleep
 nightlybrain schedule enable
 ```
 
-初回の構築は、変更のないメモも含めてすべて読むので時間がかかります。Codex CLI では、約 500 件のメモで 40 分ほどでした。2 回目からは、変わったメモの分だけです。途中で使う AI を変えても、それまでの結果は作り直さずに使い続けます。
+初回の構築は、変更のないメモも含めてすべて読むので時間がかかります。Codex CLI では、約 500 件のメモで 40 分ほどでした。2 回目からは、変わったメモの分だけです。途中で使う AI を変えても、それまでの結果は作り直さずに使い続けます。あとから `language` を変えると、カードの要約、リンクの理由、グループの名前、発見を、新しい言語で AI に書き直させます。1 晩の呼び出し回数の上限の範囲で、少しずつ進みます。
 
 ### コマンド
 

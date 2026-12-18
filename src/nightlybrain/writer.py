@@ -21,11 +21,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .ai import LOG_KINDS, Related
+from .config import DEFAULT_HEADING
+from .lang import language, tr
 from .report import escape_href, text
 from .store import NoteRecord, pair
 from .vault import MANAGED_END, MANAGED_START, Note, managed_span
 
-DEFAULT_HEADING = "関連メモ"
 CONFLICT = re.compile(rb"^(?:<{7}|>{7}|={7})(?: |\r?$)", re.M)
 _WIKI_UNSAFE = set("[]|#^")
 
@@ -103,8 +104,11 @@ def render_block(
     fmt: str,
     wiki: Mapping[str, str],
     newline: str,
-    heading: str = DEFAULT_HEADING,
+    heading: str | None = None,
 ) -> str:
+    """管理領域の中身。見出しを渡さなければ、今の言語の既定の見出しを使う。"""
+    if heading is None:
+        heading = DEFAULT_HEADING[language()]
     items = []
     for link in links:
         title = titles.get(link.path, posixpath.splitext(posixpath.basename(link.path))[0])
@@ -155,7 +159,7 @@ def plan_links(
     fmt: str = "markdown",
     max_per_note: int = 5,
     max_per_log: int = 8,
-    heading: str = DEFAULT_HEADING,
+    heading: str | None = None,
     remove_all: bool = False,
 ) -> tuple[list[LinkWrite], list[LinkSkip]]:
     """各メモの管理領域をどう書き換えるかを決める。ファイルには書かない。
@@ -192,10 +196,10 @@ def plan_links(
             skips.append(LinkSkip(note.path, note.block_error))
             continue
         if note.text is None:
-            skips.append(LinkSkip(note.path, "UTF-8 で読めない"))
+            skips.append(LinkSkip(note.path, tr("UTF-8 で読めない", "not readable as UTF-8")))
             continue
         if CONFLICT.search(raw):
-            skips.append(LinkSkip(note.path, "git のコンフリクトマーカーがある"))
+            skips.append(LinkSkip(note.path, tr("git のコンフリクトマーカーがある", "has git conflict markers")))
             continue
         newline = "\r\n" if b"\r\n" in raw else "\n"
         block = render_block(note.path, links, titles, fmt, wiki, newline, heading) if links else None
@@ -213,7 +217,7 @@ def write_links(vault: Path, writes: Sequence[LinkWrite]) -> tuple[list[LinkWrit
         file = vault / w.path
         try:
             if file.read_bytes() != w.raw:
-                skips.append(LinkSkip(w.path, "読んだあとでファイルが変わった"))
+                skips.append(LinkSkip(w.path, tr("読んだあとでファイルが変わった", "file changed after it was read")))
                 continue
             tmp = file.with_name(f".{file.name}.nightlybrain.tmp")
             with tmp.open("wb") as f:
@@ -223,7 +227,7 @@ def write_links(vault: Path, writes: Sequence[LinkWrite]) -> tuple[list[LinkWrit
             shutil.copymode(file, tmp)
             os.replace(tmp, file)
         except OSError as exc:
-            skips.append(LinkSkip(w.path, f"書き込めなかった: {exc}"))
+            skips.append(LinkSkip(w.path, tr(f"書き込めなかった: {exc}", f"could not write: {exc}")))
             continue
         done.append(w)
     return done, skips

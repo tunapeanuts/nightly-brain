@@ -16,7 +16,7 @@ Overnight, it reads the notes you wrote during the day, links related notes, reg
 
 **It is made for people who use an editor that works directly on a folder of Markdown files, such as Obsidian or [NOTRIUM](https://github.com/tunapeanuts/notrium).** NightlyBrain is not an editor plugin. It organizes the same folder from the outside, so it works with any editor.
 
-> **Language:** Your notes can be in English, Japanese, or a mix of both; notes in either language are read and linked to each other. Everything NightlyBrain writes, however, is currently in Japanese only: the link reasons and headings added to your notes, group names, the Dream Report, Discord posts, and command output.
+> **Language:** NightlyBrain writes in Japanese by default. Create its settings with `nightlybrain init ~/notes --language en` (or set `language: "en"` in `config.yaml`) to have everything it writes in English: the related-notes sections added to your notes, group names, the Dream Report, Discord posts, and command output. Your notes themselves can be in English, Japanese, or a mix of both; notes in either language are read and linked to each other.
 
 ## What it does
 
@@ -32,18 +32,16 @@ Overnight, it reads the notes you wrote during the day, links related notes, reg
   Each discovery is written as a short paragraph to read in the morning, along the lines of "You were writing about X in 'A' recently, and 'B' has a note about Y." The AI writes the paragraph, but it is shown only after checking that the words it quotes really appear in your notes.
 - **Delivery to Discord:** After the nightly run, the gist of the Dream Report (the opening summary and the discoveries) can be posted to a dedicated Discord channel through a webhook. The local report is still written as usual.
 
-Links are added at the end of a note like this. As noted above, the heading and the reason after each link are currently written in Japanese (the heading can be changed with `links.heading`):
+Links are added at the end of a note like this (with `language: "en"`; the heading can be changed with `links.heading`):
 
 ```markdown
 <!-- nightlybrain:start -->
-## 関連メモ
+## Related notes
 
-- [借用](Rust/借用.md) — 所有権を移さずに値を使う方法を説明している
-- [ライフタイム](Rust/ライフタイム.md) — 参照が有効な範囲をコンパイラが確かめる仕組み
+- [Borrowing](Rust/Borrowing.md) — Explains how to use a value without taking its ownership
+- [Lifetimes](Rust/Lifetimes.md) — How the compiler checks how long a reference stays valid
 <!-- nightlybrain:end -->
 ```
-
-In English, this reads: **Related notes** — *Borrowing*: explains how to use a value without moving its ownership. *Lifetimes*: how the compiler checks how long a reference stays valid.
 
 ## How it works
 
@@ -94,7 +92,8 @@ Suppose your notes are in `~/notes`.
 
 ```sh
 # 1. Create the settings (~/notes/.nightlybrain/config.yaml). Your notes are not touched
-nightlybrain init ~/notes
+#    --language en makes NightlyBrain write in English (the default is Japanese)
+nightlybrain init ~/notes --language en
 
 # 2. Let later commands omit --vault
 #    To use Claude Code, set llm.provider to "claude" in config.yaml (the default is "codex")
@@ -117,7 +116,7 @@ nightlybrain sleep
 nightlybrain schedule enable
 ```
 
-The first build reads every note, including unchanged ones, so it takes a while: about 40 minutes for roughly 500 notes with Codex CLI. After that, only changed notes are read. If you switch to a different AI later, earlier results are kept and reused.
+The first build reads every note, including unchanged ones, so it takes a while: about 40 minutes for roughly 500 notes with Codex CLI. After that, only changed notes are read. If you switch to a different AI later, earlier results are kept and reused. If you change `language` later, the AI rewrites card summaries, link reasons, group names, and discoveries in the new language, a little each night within the nightly limit on AI calls.
 
 ### Commands
 
@@ -154,21 +153,21 @@ Posting uses a Discord channel **webhook**: a private URL for posting to that on
 
 1. **Create the URL in Discord.** Create a channel for the reports (for example `#dream-report`) and open its settings with the gear icon next to its name (Edit Channel). Go to Integrations → Webhooks → New Webhook, then click Copy Webhook URL. The URL looks like `https://discord.com/api/webhooks/<numbers>/<letters and numbers>`.
 2. **Store the URL in NightlyBrain.** Run `nightlybrain discord set`, paste the URL, and press Enter. What you paste is not shown on screen.
-3. **Send a test.** Run `nightlybrain discord test`. If "NightlyBrain からのテストです。" ("This is a test from NightlyBrain") appears in the channel, it works.
+3. **Send a test.** Run `nightlybrain discord test`. If "This is a test from NightlyBrain." appears in the channel, it works.
 4. **Turn on the morning posts.** Set `discord.enabled` to `true` in `.nightlybrain/config.yaml`.
 
 That is all. From then on, a post arrives after every nightly `sleep`. The "Discord" row of `nightlybrain status` shows whether posting is on.
 
 ### What arrives
 
-The post is in Japanese, like the report. Roughly:
+The post is in the language NightlyBrain writes in. In English, it looks roughly like this:
 
 ```text
 Dream Report 2026-12-18
-Last night, 2 new notes were read. There are 3 discoveries.
+Overnight, I read 2 new notes. I noticed 3 things.
 
 Rediscovery
-While you were adding to 'Lifetimes', it may be worth recalling 'Borrowing' from last year. …
+While you were adding to Lifetimes, it may be worth looking back at Borrowing from last year. …
 ```
 
 Only the first part of the report is sent: the opening summary and the discovery paragraphs. Lists of notes, note contents, and the detailed records are not sent, and discoveries that involve notes marked as not to be sent (`local_only`) are skipped. At most 5 messages are sent at a time. Anything that does not fit is left out, with a pointer to the local report.

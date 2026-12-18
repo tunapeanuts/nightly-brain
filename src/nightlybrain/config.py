@@ -10,7 +10,9 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from .lang import Language
 
 STATE_DIR = ".nightlybrain"  # NightlyBrain の状態（git で同期する）
 OUTPUT_DIR = "_NightlyBrain"  # 利用者が読む生成物
@@ -53,7 +55,8 @@ class LinksConfig(_Model):
     format: Literal["markdown", "wikilink"] = "markdown"
     max_per_note: int = Field(default=5, ge=1, le=20)
     max_per_log: int = Field(default=8, ge=1, le=20)  # 日記（log）と目次（index）のメモ
-    heading: str = Field(default="関連メモ", pattern=r"^[^#\s][^\r\n]{0,39}$")  # 管理領域の見出し（## のあと）
+    # 管理領域の見出し（## のあと）。書かなければ、language に合わせる
+    heading: str = Field(default="関連メモ", pattern=r"^[^#\s][^\r\n]{0,39}$")
 
 
 class GroupsConfig(_Model):
@@ -79,8 +82,12 @@ class ScheduleConfig(_Model):
         return dtime(int(hour), int(minute))
 
 
+DEFAULT_HEADING = {"ja": "関連メモ", "en": "Related notes"}
+
+
 class Config(_Model):
     host: str | None = None
+    language: Language = "ja"  # NightlyBrain が書く言語。"ja"（日本語）か "en"（英語）
     vault: VaultConfig = Field(default_factory=VaultConfig)
     privacy: PrivacyConfig = Field(default_factory=PrivacyConfig)
     llm: LLMConfig = Field(default_factory=LLMConfig)
@@ -90,11 +97,21 @@ class Config(_Model):
     schedule: ScheduleConfig = Field(default_factory=ScheduleConfig)
     discord: DiscordConfig = Field(default_factory=DiscordConfig)
 
+    @model_validator(mode="after")
+    def _default_heading(self) -> Config:
+        if "heading" not in self.links.model_fields_set:
+            self.links.heading = DEFAULT_HEADING[self.language]
+        return self
+
 
 TEMPLATE = """\
 # NightlyBrain の設定
 # 実行する端末の名前。この端末以外では、整理の処理（index、sleep）を実行しない。
 host: "{host}"
+
+# NightlyBrain が書く言語（関連メモの欄、レポート、Discord、コマンドの出力）。"ja"（日本語）か "en"（英語）。
+# 変えると、カードやグループの名前などを、新しい言語で少しずつ書き直す（1 晩の呼び出し回数の上限の範囲で）
+language: "ja"
 
 vault:
   # 分析から外すパス（Vault からの相対パス。* はフォルダをまたいで一致する）
@@ -137,6 +154,59 @@ discord:
   enabled: false
 """
 
+TEMPLATE_EN = """\
+# NightlyBrain settings
+# The name of the machine that runs NightlyBrain. The organizing commands (index, sleep) run only on this machine.
+host: "{host}"
+
+# The language NightlyBrain writes in (related-notes sections, reports, Discord, command output): "ja" or "en".
+# If you change it, card summaries, group names and so on are rewritten in the new language, a little each night
+# (within the nightly limit on AI calls)
+language: "en"
+
+vault:
+  # Paths to leave out (relative to the vault; * matches across folders)
+  exclude:
+{exclude}
+
+privacy:
+  # Notes that are never sent to the AI (for example "Private/**"). Neither their contents nor their titles are sent.
+  # Writing `nightlybrain: private` in a note's frontmatter has the same effect.
+  local_only: []
+
+llm:
+  provider: "codex"    # The AI to use: "codex" (Codex CLI) or "claude" (Claude Code)
+  command: null        # Where the CLI is. null means a command with the same name as provider
+  model: null          # null means the CLI's default model
+
+links:
+  # Write links to related notes in a managed section at the end of each note. Check first with `nightlybrain links`
+  enabled: false
+  format: "markdown"   # or "wikilink"
+  max_per_note: 5
+  max_per_log: 8       # For journals and index notes, which cover many topics, links are chosen per topic
+  heading: "Related notes"  # The heading of the managed section
+
+groups:
+  min_size: 3
+  resolution: 1.0
+  seed: 0
+
+budget:
+  max_calls_per_night: 10  # The most AI calls per night. Anything over the limit waits for the next night
+
+schedule:
+  # The scheduled run (registered with `nightlybrain schedule enable`) runs sleep at the first start
+  # after this time each day.
+  # If you change it, run `nightlybrain schedule enable` again
+  time: "03:00"
+
+discord:
+  # After each nightly sleep, post the gist of the Dream Report (the opening and the discoveries) to a Discord channel.
+  # The webhook URL is a secret, so it does not go here. Store it on this machine only with `nightlybrain discord set`
+  enabled: false
+"""
+
 
 def current_host() -> str:
     return socket.gethostname()
@@ -146,9 +216,9 @@ def config_path(vault: Path) -> Path:
     return vault / STATE_DIR / CONFIG_FILE
 
 
-def render_default_config(host: str) -> str:
+def render_default_config(host: str, language: str = "ja") -> str:
     exclude = "\n".join(f'    - "{p}"' for p in DEFAULT_EXCLUDE)
-    return TEMPLATE.format(host=host, exclude=exclude)
+    return (TEMPLATE_EN if language == "en" else TEMPLATE).format(host=host, exclude=exclude)
 
 
 def load_config(vault: Path) -> Config:
@@ -168,6 +238,16 @@ def find_vault(explicit: Path | None = None) -> Path | None:
         if config_path(d).is_file():
             return d
     return None
+
+
+def language_of(vault: Path | None) -> str:
+    """Vault の設定の language。読めなければ日本語（ヘルプの表示など、設定を検証する前に使う）。"""
+    try:
+        data = yaml.safe_load(config_path(vault).read_text(encoding="utf-8")) if vault else None
+    except (OSError, yaml.YAMLError):
+        return "ja"
+    value = data.get("language") if isinstance(data, dict) else None
+    return value if value in ("ja", "en") else "ja"
 
 
 def matches(path: str, patterns: list[str]) -> bool:

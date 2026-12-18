@@ -20,6 +20,7 @@ from datetime import datetime, time, timedelta
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from .lang import count, tr
 from .store import LOCAL_DIR, local_dir, state_dir
 
 COUNTED_COMMANDS = ("sleep", "index")  # その晩の分として数える実行
@@ -72,11 +73,20 @@ def check_due(histories: list[dict], now: datetime, at: time, limit: int) -> Due
     ]
     remaining = max(limit - sum(len(h.get("calls", [])) for h in runs), 0)
     if any(not halted(h) for h in runs):
-        return Due(False, since, remaining, "この晩の分は済んでいます")
+        return Due(False, since, remaining, tr("この晩の分は済んでいます", "Tonight's run is already done"))
     if len(runs) >= MAX_ATTEMPTS:
-        return Due(False, since, remaining, f"AI の呼び出しに {len(runs)} 回失敗したので、次の晩に回します")
+        reason = tr(
+            f"AI の呼び出しに {len(runs)} 回失敗したので、次の晩に回します",
+            f"AI calls failed {count(len(runs), 'time')}; postponed to the next night",
+        )
+        return Due(False, since, remaining, reason)
     if runs and remaining == 0:
-        return Due(False, since, remaining, "この晩の呼び出し回数の上限に達しました")
+        return Due(
+            False,
+            since,
+            remaining,
+            tr("この晩の呼び出し回数の上限に達しました", "Reached the nightly limit on AI calls"),
+        )
     return Due(True, since, remaining, "")
 
 
@@ -102,10 +112,20 @@ def task_name(vault: Path) -> str:
 
 def _schtasks() -> str:
     if not os.environ.get("WSL_DISTRO_NAME"):
-        raise ScheduleError("定期実行の登録は、今は WSL でだけ行えます（Windows の Task Scheduler に登録します）。")
+        raise ScheduleError(
+            tr(
+                "定期実行の登録は、今は WSL でだけ行えます（Windows の Task Scheduler に登録します）。",
+                "For now, the scheduled run can only be registered from WSL (in Windows Task Scheduler).",
+            )
+        )
     path = shutil.which("schtasks.exe") or SCHTASKS_FALLBACK
     if not Path(path).exists():
-        raise ScheduleError("schtasks.exe が見つかりません。WSL から Windows のコマンドを呼べるか確かめてください。")
+        raise ScheduleError(
+            tr(
+                "schtasks.exe が見つかりません。WSL から Windows のコマンドを呼べるか確かめてください。",
+                "schtasks.exe was not found. Check that Windows commands can be run from WSL.",
+            )
+        )
     return path
 
 
@@ -123,13 +143,16 @@ def _run(*args: str) -> subprocess.CompletedProcess[bytes]:
     try:
         return subprocess.run(args, capture_output=True, timeout=60, check=False)
     except (OSError, subprocess.SubprocessError) as exc:
-        raise ScheduleError(f"{Path(args[0]).name} を実行できませんでした: {exc}") from exc
+        name = Path(args[0]).name
+        raise ScheduleError(tr(f"{name} を実行できませんでした: {exc}", f"Could not run {name}: {exc}")) from exc
 
 
 def _windows_path(path: Path) -> str:
     result = _run("wslpath", "-w", str(path))
     if result.returncode != 0:
-        raise ScheduleError(f"Windows のパスに変換できませんでした: {path}")
+        raise ScheduleError(
+            tr(f"Windows のパスに変換できませんでした: {path}", f"Could not convert to a Windows path: {path}")
+        )
     return _decode(result.stdout)
 
 
@@ -139,7 +162,11 @@ def render_script(vault: Path, python: str, env: dict[str, str]) -> str:
     q = shlex.quote
     lines = [
         "#!/bin/bash",
-        "# NightlyBrain の定期実行の入口。`nightlybrain schedule enable` が作る。この端末専用（git の対象外）。",
+        tr(
+            "# NightlyBrain の定期実行の入口。`nightlybrain schedule enable` が作る。この端末専用（git の対象外）。",
+            "# Entry point for the NightlyBrain scheduled run. Created by `nightlybrain schedule enable`."
+            " For this host machine only (not tracked by git).",
+        ),
         *(
             f"export {k}={q(env[k])}"
             for k in ("PATH", "HOME", "LANG", "XDG_CONFIG_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR")
@@ -160,13 +187,22 @@ def render_task(vault: Path, at: time, conhost: str, distro: str, user: str, scr
     できるようになったときに 1 回だけ行う。バッテリーでも動かす。PC を起こしはしない。
     """
     if re.search(r'["%\s]', script.as_posix()) or re.search(r'["%\s]', distro + user):
-        raise ScheduleError(f'空白や " や % を含むパスでは登録できません: {script}')
+        raise ScheduleError(
+            tr(
+                f'空白や " や % を含むパスでは登録できません: {script}',
+                f'Cannot register a path that contains spaces, " or %: {script}',
+            )
+        )
     first = datetime.combine(datetime.now().date(), at) + timedelta(minutes=1)
     arguments = f"--headless wsl.exe -d {distro} -u {user} --exec /bin/bash {script.as_posix()}"
+    description = tr(
+        f"NightlyBrain: {vault} を毎晩整理する（nightlybrain schedule で管理）",
+        f"NightlyBrain: organizes {vault} every night (managed by nightlybrain schedule)",
+    )
     return f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>{escape(f"NightlyBrain: {vault} を毎晩整理する（nightlybrain schedule で管理）")}</Description>
+    <Description>{escape(description)}</Description>
   </RegistrationInfo>
   <Triggers>
     <CalendarTrigger>
@@ -222,7 +258,8 @@ def enable(vault: Path, at: time) -> str:
         name = task_name(vault)
         result = _run(schtasks, "/Create", "/TN", name, "/XML", _windows_path(definition), "/F")
         if result.returncode != 0:
-            raise ScheduleError(f"タスクを登録できませんでした: {_decode(result.stdout + result.stderr)}")
+            detail = _decode(result.stdout + result.stderr)
+            raise ScheduleError(tr(f"タスクを登録できませんでした: {detail}", f"Could not register the task: {detail}"))
     finally:
         definition.unlink(missing_ok=True)
     return name
@@ -236,7 +273,8 @@ def disable(vault: Path) -> bool:
     if existed:
         result = _run(schtasks, "/Delete", "/TN", name, "/F")
         if result.returncode != 0:
-            raise ScheduleError(f"タスクを消せませんでした: {_decode(result.stdout + result.stderr)}")
+            detail = _decode(result.stdout + result.stderr)
+            raise ScheduleError(tr(f"タスクを消せませんでした: {detail}", f"Could not delete the task: {detail}"))
     (state_dir(vault) / LOCAL_DIR / SCRIPT_FILE).unlink(missing_ok=True)
     return existed
 

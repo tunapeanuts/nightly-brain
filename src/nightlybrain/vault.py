@@ -17,6 +17,7 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
 
 from .config import Config, matches
+from .lang import tr
 
 MANAGED_START = b"<!-- nightlybrain:start -->"
 MANAGED_END = b"<!-- nightlybrain:end -->"
@@ -73,10 +74,10 @@ def managed_span(raw: bytes) -> tuple[tuple[int, int] | None, str | None]:
     if starts == 0 and ends == 0:
         return None, None
     if starts != 1 or ends != 1:
-        return None, "管理マーカーの数が正しくありません"
+        return None, tr("管理マーカーの数が正しくありません", "wrong number of managed-section markers")
     i, j = raw.index(MANAGED_START), raw.index(MANAGED_END)
     if j < i:
-        return None, "管理マーカーの順序が逆です"
+        return None, tr("管理マーカーの順序が逆です", "managed-section markers are in the wrong order")
     k = j + len(MANAGED_END)
     if raw[k : k + 2] == b"\r\n":
         k += 2
