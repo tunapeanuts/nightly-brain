@@ -1,0 +1,18 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# 秘密情報（鍵やトークン、codex のログイン情報をコミットしない）
+.env
+.env.*
+*.pem
+*.key
+auth.json
+.codex/
+
+# Vault 由来のデータ（このディレクトリで NightlyBrain を試したときに入らないように）
+.nightlybrain/
+_NightlyBrain/
